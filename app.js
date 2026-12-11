@@ -176,6 +176,9 @@ function guiaInstalar() {
       <li>Toca <b>Instalar aplicación</b>. Si solo ves <b>Agregar a la pantalla principal</b>, tócalo y elige <b>Instalar</b>.</li>
       <li>Confirma. Aparece el ícono <b>Fincas</b> con tus aplicaciones.</li></ol>
       ${esAndroid ? '' : '<p class="nota">En la computadora: icono de instalar <span class="ico">⊕</span> a la derecha de la barra de direcciones.</p>'}`;
+  if (esAndroid && !enApp()) cuerpo += `<div style="margin-top:14px;padding-top:14px;border-top:1px solid #eef1f5">
+      <b>¿Prefieres el archivo APK?</b><p class="nota" style="margin:4px 0 10px">Se descarga e instala como cualquier aplicación. El celular pedirá una vez permitir “instalar apps desconocidas”.</p>
+      <a class="btn" href="fincas.apk" download="Fincas.apk" style="display:flex;align-items:center;justify-content:center;text-decoration:none">⬇ Descargar APK para Android</a></div>`;
   const h = hoja(`<h3>📲 Instalar en el celular</h3>${cuerpo}<div style="height:10px"></div><button class="btn2 cerrar" style="width:100%">Cerrar</button>`);
   h.querySelector('.cerrar').onclick = () => h.remove();
   h.querySelector('.copiar')?.addEventListener('click', async ev => {
