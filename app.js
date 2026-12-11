@@ -149,6 +149,16 @@ function hoja(html) {
   return h;
 }
 
+async function instalar() {
+  if (avisoInstalar) {
+    avisoInstalar.prompt(); const r = await avisoInstalar.userChoice; avisoInstalar = null;
+    if (r.outcome === 'accepted') document.querySelector('.aviso')?.remove();
+    return;
+  }
+  guiaInstalar();
+}
+function botonesInstalar() { document.querySelectorAll('.aviso .bt').forEach(b => b.textContent = avisoInstalar ? 'Instalar' : 'Cómo'); }
+
 function guiaInstalar() {
   const link = location.origin + location.pathname;
   let cuerpo;
@@ -186,7 +196,7 @@ function pantallaLogin(msg = '') {
       <button type="submit" class="btn">Entrar</button><div class="error">${esc(msg)}</div></form>
       ${enApp() ? '' : '<div class="ayuda"><button class="lnk instalar">📲 Instalar en el celular</button></div>'}</div>
       <div class="pie2">Solo lectura · la información se graba en Fenix</div></div>`;
-  $('.instalar')?.addEventListener('click', guiaInstalar);
+  $('.instalar')?.addEventListener('click', instalar);
   $('form').onsubmit = async ev => {
     ev.preventDefault();
     const b = ev.target.querySelector('button'); b.disabled = true; b.textContent = 'Entrando…';
@@ -229,11 +239,11 @@ async function iniciar() {
       <div class="tt"><h1>Salidas por finca</h1><span class="act">Conectando…</span></div>
       <select class="emp" aria-label="Empresa">${EMPRESAS.map(([k, t]) => `<option value="${k}" ${k === f.emp ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <button class="ibtn menu-btn" aria-label="Menú">☰</button></header>
-    ${verAviso ? `<div class="aviso"><span>📲 Instala la app en tu celular</span><button class="bt">Cómo</button><button class="x" aria-label="Cerrar">✕</button></div>` : ''}
+    ${verAviso ? `<div class="aviso"><span>📲 Instala la app en tu celular</span><button class="bt">${avisoInstalar ? 'Instalar' : 'Cómo'}</button><button class="x" aria-label="Cerrar">✕</button></div>` : ''}
     <main id="main"><div class="cargando">Consultando…</div></main>`;
   $('.emp').onchange = ev => { f.emp = localStorage.fincasEmp = ev.target.value; f.hacienda = ''; f.tipos = new Set(); cargar(); };
   $('.menu-btn').onclick = menu;
-  $('.aviso .bt')?.addEventListener('click', guiaInstalar);
+  $('.aviso .bt')?.addEventListener('click', instalar);
   $('.aviso .x')?.addEventListener('click', () => { localStorage.fincasAvisoHasta = Date.now() + 7 * 864e5; $('.aviso').remove(); });
   await cargar();
 }
@@ -246,7 +256,7 @@ function menu() {
       ${NUBE ? '<button data-m="salir"><i>⎋</i>Salir</button>' : ''}</div>`);
   h.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
     h.remove();
-    ({ act: cargar, inst: guiaInstalar, usr: pantallaUsuarios, salir })[b.dataset.m]();
+    ({ act: cargar, inst: instalar, usr: pantallaUsuarios, salir })[b.dataset.m]();
   });
 }
 
@@ -501,7 +511,7 @@ async function pantallaUsuarios() {
 }
 
 // ---------- arranque ----------
-window.addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); avisoInstalar = ev; });
+window.addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); avisoInstalar = ev; botonesInstalar(); });
 window.addEventListener('appinstalled', () => { avisoInstalar = null; document.querySelector('.aviso')?.remove(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
