@@ -1,5 +1,5 @@
 // Guarda la app (no los datos) para que abra rápido y se pueda instalar.
-const CACHE = 'fincas-v1';
+const CACHE = 'fincas-v2';
 const ARCHIVOS = ['./', './index.html', './app.js', './config.js', './manifest.webmanifest', './icono-192.png', './icono-512.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS))); self.skipWaiting(); });

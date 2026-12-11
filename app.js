@@ -49,8 +49,8 @@ async function token() {
   return sesion?.token;
 }
 function salir() { sesion = null; localStorage.removeItem('fincasSesion'); pantallaLogin(); }
-async function nube(ruta, cuerpo, metodo = cuerpo ? 'POST' : 'GET') {
-  const r = await fetch(`${CFG.url}/rest/v1/${ruta}`, { method: metodo, headers: { apikey: CFG.clave_publica, Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json' }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+async function nube(ruta, cuerpo, metodo = cuerpo ? 'POST' : 'GET', rango) {
+  const r = await fetch(`${CFG.url}/rest/v1/${ruta}`, { method: metodo, headers: { apikey: CFG.clave_publica, Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json', ...(rango ? { Range: rango } : {}) }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
   if (r.status === 401) { salir(); throw new Error('Vuelve a entrar'); }
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.message || 'No se pudo leer (' + r.status + ')'); }
   return r.json();
@@ -79,8 +79,14 @@ const datos = {
   // {total, filas: [{fecha, clave, tipo, ing, egr, d}]}
   async detalle(emp, fuente, desde, hasta, o) {
     if (NUBE) {
-      const r = await nube('rpc/mv_detalle', { p_emp: emp, p_fuente: fuente, p_desde: desde, p_hasta: hasta, p_clave: o.clave || null,
-        p_tipos: o.tipos.length ? o.tipos : null, p_excluir: o.excluir.length ? o.excluir : null, p_sin_tipos: o.sinTipos.length ? o.sinTipos : null, p_limite: o.limite });
+      const cuerpo = { p_emp: emp, p_fuente: fuente, p_desde: desde, p_hasta: hasta, p_clave: o.clave || null,
+        p_tipos: o.tipos.length ? o.tipos : null, p_excluir: o.excluir.length ? o.excluir : null, p_sin_tipos: o.sinTipos.length ? o.sinTipos : null, p_limite: o.limite };
+      const r = [];                                    // la nube entrega de a 1000 filas: se piden por partes
+      for (let i = 0; i < o.limite; i += 1000) {
+        const parte = await nube('rpc/mv_detalle', cuerpo, 'POST', `${i}-${Math.min(i + 999, o.limite - 1)}`);
+        r.push(...parte);
+        if (parte.length < 1000) break;
+      }
       return { total: r[0]?.total || 0, filas: r.map(x => ({ ...x, ing: +x.ing, egr: +x.egr })) };
     }
     const k = emp + fuente;
