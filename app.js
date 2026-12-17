@@ -114,8 +114,8 @@ const datos = {
 const hoy = iso(new Date()), sh = semanaBananera(hoy);
 const f = { emp: localStorage.fincasEmp || 'VIESFRUT', fuente: 'inv', modo: 'semana', anio: sh.anio, sem: sh.sem, mes: hoy.slice(0, 7), dia: hoy,
             hacienda: '', tipos: new Set(), transf: true, otras: true, pastel: 'egr', buscar: '', limite: 1000, letra: +(localStorage.fincasLetra || 12),
-            vista: localStorage.fincasVista || (innerWidth < 760 ? 'lista' : 'tabla') };
-let esAdmin = false, res = null, kx = null, pedido = 0, avisoInstalar = null;
+            vista: localStorage.fincasVista || (innerWidth < 760 ? 'lista' : 'tabla'), pestana: localStorage.fincasPestana || 'mov' };
+let esAdmin = false, puedeElim = false, res = null, kx = null, pedido = 0, avisoInstalar = null;
 const inv = () => f.fuente === 'inv';
 
 function rango() {
@@ -125,6 +125,7 @@ function rango() {
     return [d, l.toISOString().slice(0, 10)];
   }
   if (f.modo === 'mes') { const [a, m] = f.mes.split('-').map(Number); return [`${f.mes}-01`, new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10)]; }
+  if (f.modo === 'anio') return [`${f.anio}-01-01`, `${f.anio}-12-31`];
   return [f.dia, f.dia];
 }
 const otra = c => OTRAS.has(c) || !res.nombres[c];
@@ -236,16 +237,23 @@ async function iniciar() {
     try { if (!(await nube('rpc/mv_autorizado', {}))) { const e = sesion.email; salir(); return pantallaLogin(`El usuario ${usuario(e)} no tiene permiso para ver esta app. Pide que lo agreguen.`); } }
     catch (e) { return pantallaLogin(e.message); }
     esAdmin = await nube('rpc/mv_soy_admin', {}).catch(() => false);
+    puedeElim = await nube('rpc/el_autorizado', {}).catch(() => false);
   }
   const verAviso = !enApp() && Date.now() > +(localStorage.fincasAvisoHasta || 0);
   $('#app').innerHTML = `<header class="barra"><img src="icono-192.png" alt="">
       <div class="tt"><h1>Salidas por finca</h1><span class="act">Conectando…</span></div>
       <select class="emp" aria-label="Empresa">${EMPRESAS.map(([k, t]) => `<option value="${k}" ${k === f.emp ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <button class="ibtn menu-btn" aria-label="Menú">☰</button></header>
+    ${puedeElim ? `<nav class="pestanas">${[['mov', '📦 Movimientos'], ['elim', '🗑️ Eliminados y cambios']].map(([k, t]) => `<button data-pe="${k}" class="${f.pestana === k ? 'on' : ''}">${t}</button>`).join('')}</nav>` : ''}
     ${verAviso ? `<div class="aviso"><span>📲 Instala la app en tu celular</span><button class="bt">${avisoInstalar ? 'Instalar' : 'Cómo'}</button><button class="x" aria-label="Cerrar">✕</button></div>` : ''}
     <main id="main"><div class="cargando">Consultando…</div></main>`;
   $('.emp').onchange = ev => { f.emp = localStorage.fincasEmp = ev.target.value; f.hacienda = ''; f.tipos = new Set(); cargar(); };
   $('.menu-btn').onclick = menu;
+  document.querySelectorAll('[data-pe]').forEach(b => b.onclick = () => {
+    f.pestana = localStorage.fincasPestana = b.dataset.pe;
+    document.querySelectorAll('[data-pe]').forEach(x => x.classList.toggle('on', x === b));
+    cargar();
+  });
   $('.aviso .bt')?.addEventListener('click', instalar);
   $('.aviso .x')?.addEventListener('click', () => { localStorage.fincasAvisoHasta = Date.now() + 7 * 864e5; $('.aviso').remove(); });
   await cargar();
@@ -264,6 +272,10 @@ function menu() {
 }
 
 async function cargar() {
+  document.querySelector('.barra h1').textContent = f.pestana === 'elim' && puedeElim ? 'Eliminados y cambios' : 'Salidas por finca';
+  $('.emp').hidden = f.pestana === 'elim' && puedeElim;
+  if (f.pestana === 'elim' && puedeElim) return cargarElim();
+  if (f.modo === 'anio') f.modo = 'mes';
   const main = $('#main');
   main.innerHTML = '<div class="cargando">Consultando…</div>';
   const [desde, hasta] = rango();
@@ -287,6 +299,8 @@ function mover(paso) {
   } else if (f.modo === 'mes') {
     const [a, m] = f.mes.split('-').map(Number), d = new Date(Date.UTC(a, m - 1 + paso, 1));
     f.mes = d.toISOString().slice(0, 7);
+  } else if (f.modo === 'anio') {
+    f.anio += paso;
   } else {
     const d = new Date(f.dia + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + paso); f.dia = d.toISOString().slice(0, 10);
   }
@@ -511,6 +525,190 @@ async function pantallaUsuarios() {
     } catch (e) { msg.innerHTML = `<span class="error">${esc(e.message)}</span>`; }
   };
   lista();
+}
+
+// ---------- pestaña: eliminados y cambios en Fenix (quién y qué) ----------
+// Fuentes: bitácora y auditoría de Fenix (con el usuario que lo hizo), lo que el sincronizador ve desaparecer o cambiar,
+// y los documentos borrados que todavía estaban marcados dentro de los archivos de Fenix (con la fecha del documento).
+const EL_ACC = { eliminar: ['🗑️', 'Eliminó'], modificar: ['✏️', 'Modificó'], crear: ['➕', 'Creó'] };
+const EL_FUENTE = { bit: 'Bitácora de Fenix', aud: 'Auditoría de Fenix', esp: 'Detectado por el sincronizador', his: 'Encontrado borrado en los archivos de Fenix · fecha del documento' };
+const EL_ACCIONES = { eliminar: ['eliminar'], modificar: ['modificar'], todo: ['eliminar', 'modificar', 'crear'] };
+const EL_CONSUMO = new Set(['SMC', 'SE', 'SC', 'SCI', 'SM']);
+const EL_GRUPOS = [['todos', 'Todos'], ['cons', 'Consumos'], ['ing', 'Ingresos'], ['sal', 'Salidas'], ['transf', 'Transferencias'], ['doc', 'Otros documentos']];
+const EL_CAMPO = { debasi: 'Débito', creasi: 'Crédito', fecasi: 'Fecha del asiento', desasi: 'Descripción', cantidad: 'Cantidad', costo_u: 'Costo unitario',
+  codart: 'Artículo', codalmacen: 'Bodega', total: 'Total', subtotal: 'Subtotal', importe: 'Importe', concepto: 'Concepto', comen1: 'Comentario',
+  comen2: 'Comentario 2', comen3: 'Comentario 3', provee: 'Proveedor', codprov: 'Proveedor', codcli: 'Cliente', cliente: 'Cliente', emision: 'Emisión',
+  vence: 'Vence', user_id: 'Usuario', numdoc: 'N° documento', tipinv: 'Tipo', cod_orden: 'Centro de costo', fecha_mov: 'Fecha del movimiento',
+  prov_cli: 'Proveedor / cliente', tot_req: 'Total', tot_pagar: 'Total a pagar', iva: 'IVA', formapag: 'Forma de pago', refer: 'Referencia',
+  referencia: 'Referencia', tipdoc: 'Tipo de documento', numcom: 'N° comprobante', numfac: 'N° factura', codasi: 'Asiento' };
+const el = { emp: localStorage.fincasElEmp || 'AMBAS', accion: 'eliminar', grupo: 'todos', tipo: '', usuario: '', buscar: '', limite: 300, filas: [], resumen: [], tinv: {}, bod: {}, pedido: 0, eventos: [] };
+const elEmps = () => el.emp === 'AMBAS' ? ['VIESFRUT', 'FRUTESCA'] : [el.emp];
+const elNomEmp = e => ({ AMBAS: 'Ambas', VIESFRUT: 'Viesfrut', FRUTESCA: 'Frutesca' })[e] || e;
+const elCuando = v => new Date(v).toLocaleString('es-EC', { timeZone: 'America/Guayaquil', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+const elGrupo = t => !t ? 'doc' : (t === 'ET' || t === 'ST') ? 'transf' : EL_CONSUMO.has(t) ? 'cons' : t[0] === 'E' ? 'ing' : t[0] === 'S' ? 'sal' : 'doc';
+const elClave = r => r.tipo ? 'inv:' + r.tipo : 'mod:' + r.modulo;
+const elNomClave = k => k.startsWith('inv:') ? `${k.slice(4)} ${sinSigno(el.tinv[k.slice(4)] || '')}`.trim() : k.slice(4);
+const elPasa = (r, conUsuario = true, conTipo = true) => (el.grupo === 'todos' || elGrupo(r.tipo) === el.grupo)
+  && (!conTipo || !el.tipo || elClave(r) === el.tipo) && (!conUsuario || !el.usuario || r.usuario === el.usuario);
+
+async function cargarElim() {
+  const [desde, hasta] = rango(), yo = ++el.pedido;
+  const selector = f.modo === 'semana'
+    ? `<div class="sel"><select class="sem" aria-label="Semana">${Array.from({ length: semanasDe(f.anio) }, (_, i) => i + 1).map(n => `<option value="${n}" ${n === f.sem ? 'selected' : ''}>Semana ${n}</option>`).join('')}</select>
+       <select class="anio" aria-label="Año">${[sh.anio - 2, sh.anio - 1, sh.anio, sh.anio + 1].map(a => `<option ${a === f.anio ? 'selected' : ''}>${a}</option>`).join('')}</select></div>`
+    : f.modo === 'mes' ? `<input type="month" class="mes" value="${f.mes}" aria-label="Mes">`
+    : f.modo === 'anio' ? `<div class="sel"><select class="anio" aria-label="Año">${Array.from({ length: 5 }, (_, i) => sh.anio - 4 + i).map(a => `<option ${a === f.anio ? 'selected' : ''}>${a}</option>`).join('')}</select></div>`
+    : `<input type="date" class="dia" value="${f.dia}" aria-label="Día">`;
+  $('#main').innerHTML = `
+    <div class="arriba"><div class="izq">
+      <section class="card">
+        <div class="seg">${[['AMBAS', 'Ambas'], ['VIESFRUT', 'Viesfrut'], ['FRUTESCA', 'Frutesca']].map(([k, t]) => `<button data-ee="${k}" class="${el.emp === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+        <div class="seg" style="margin-top:10px">${[['eliminar', '🗑️ Eliminados'], ['modificar', '✏️ Modificados'], ['todo', 'Todo']].map(([k, t]) => `<button data-acc="${k}" class="${el.accion === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+        <div class="seg" style="margin-top:10px">${[['dia', 'Día'], ['semana', 'Semana'], ['mes', 'Mes'], ['anio', 'Año']].map(([k, t]) => `<button data-modo="${k}" class="${f.modo === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+        <div class="paso"><button class="flecha" data-paso="-1" aria-label="Anterior">‹</button>
+          <div class="centro">${selector}<div class="rango">${f.modo === 'semana' ? 'Calendario bananero · ' : ''}${fch(desde)}${hasta !== desde ? ' al ' + fch(hasta) : ''}</div></div>
+          <button class="flecha" data-paso="1" aria-label="Siguiente">›</button></div>
+        <div class="campo"><span>Movimiento</span><div class="chips2">${EL_GRUPOS.map(([k, t]) => `<button data-gr="${k}" class="${el.grupo === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>
+      </section>
+      <section class="kpis"><div class="kpi eli"><span>Eliminados</span><b class="k-eli">…</b></div><div class="kpi mod"><span>Modificados</span><b class="k-mod">…</b></div>
+        <div class="kpi ancho"><span>Usuarios</span><b class="k-usr">…</b></div></section>
+      <section class="card"><div class="ptit"><h2>Por usuario</h2><button class="lnk quitar-u" ${el.usuario ? '' : 'hidden'}>Ver todos</button></div>
+        <div class="usrs b-usr"><div class="cargando">Consultando…</div></div></section>
+    </div>
+    <section class="card"><div class="ptit"><h2>Por tipo de movimiento</h2><button class="lnk quitar-t" ${el.tipo ? '' : 'hidden'}>Ver todos</button></div>
+      <div class="usrs b-tip"><div class="cargando">Consultando…</div></div>
+      <div class="nota">Toca un usuario o un tipo para ver solo eso.</div></section></div>
+    <section class="card">
+      <div class="kxtit"><h2>Detalle</h2><span class="cuenta"></span></div>
+      <div class="rango q-ve"></div>
+      <div class="kxbar"><input type="search" class="buscar-el" placeholder="Buscar documento, artículo, proveedor…" value="${esc(el.buscar)}"></div>
+      <div class="lista-el"><div class="cargando">Consultando…</div></div>
+      <div class="nota">De dónde sale: la bitácora y la auditoría de Fenix (dicen quién lo hizo); lo que el sincronizador ve desaparecer o cambiar (desde el 17/12/2026);
+        y los documentos borrados que aún estaban marcados dentro de los archivos de Fenix (Fenix no guarda cuándo se borraron: se muestra la fecha del documento y quién lo había registrado).</div>
+    </section>`;
+  document.querySelectorAll('[data-ee]').forEach(b => b.onclick = () => { el.emp = localStorage.fincasElEmp = b.dataset.ee; el.usuario = el.tipo = ''; cargarElim(); });
+  document.querySelectorAll('[data-acc]').forEach(b => b.onclick = () => { el.accion = b.dataset.acc; el.usuario = el.tipo = ''; cargarElim(); });
+  document.querySelectorAll('[data-gr]').forEach(b => b.onclick = () => { el.grupo = b.dataset.gr; el.tipo = ''; pintarElim(); });
+  document.querySelectorAll('[data-modo]').forEach(b => b.onclick = () => { f.modo = b.dataset.modo; cargarElim(); });
+  document.querySelectorAll('[data-paso]').forEach(b => b.onclick = () => mover(+b.dataset.paso));
+  $('.sem')?.addEventListener('change', ev => { f.sem = +ev.target.value; cargarElim(); });
+  $('.anio')?.addEventListener('change', ev => { f.anio = +ev.target.value; if (f.modo === 'semana') f.sem = Math.min(f.sem, semanasDe(f.anio)); cargarElim(); });
+  $('.mes')?.addEventListener('change', ev => { if (ev.target.value) { f.mes = ev.target.value; cargarElim(); } });
+  $('.dia')?.addEventListener('change', ev => { if (ev.target.value) { f.dia = ev.target.value; cargarElim(); } });
+  $('.quitar-u').onclick = () => { el.usuario = ''; pintarElim(); };
+  $('.quitar-t').onclick = () => { el.tipo = ''; pintarElim(); };
+  let t; $('.buscar-el').oninput = ev => { clearTimeout(t); t = setTimeout(() => { el.buscar = ev.target.value.trim(); cargarListaElim(); }, 400); };
+  datos.actualizado('VIESFRUT').then(a => { const e = $('.act'); if (e && a) e.textContent = 'Fenix al ' + new Date(a).toLocaleString('es-EC', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); }).catch(() => {});
+  try {
+    const partes = await Promise.all(elEmps().map(async e => {
+      const [r, tinv] = await Promise.all([nube('rpc/el_resumen', { p_emp: e, p_desde: desde, p_hasta: hasta, p_acciones: null }),
+        el.tinv._emp?.[e] ? null : nube(`mv_dicc?select=tabla,k,v&emp=eq.${e}&tabla=in.(tinv,bod)`)]);
+      if (tinv) { tinv.forEach(x => { const d = x.tabla === 'bod' ? el.bod : el.tinv; d[x.k] = d[x.k] || x.v; }); el.tinv._emp = { ...(el.tinv._emp || {}), [e]: 1 }; }
+      return r.map(x => ({ ...x, n: +x.n }));
+    }));
+    if (yo !== el.pedido) return;
+    el.resumen = partes.flat();
+  } catch (e) {
+    if (yo === el.pedido) $('.b-usr').innerHTML = `<div class="cargando error">${esc(e.message)}<br><br><button class="lnk reint">Reintentar</button></div>`;
+    $('.reint')?.addEventListener('click', cargarElim);
+    return;
+  }
+  pintarElim();
+}
+
+function barras(lista, sel, attr) {
+  const max = lista[0]?.[1] || 1;
+  return lista.length ? lista.map(([k, n, nom]) => `<button class="u ${k === sel ? 'on' : ''}" ${attr}="${esc(k)}"><span>${esc(nom || k)}</span><i><em style="width:${(100 * n / max).toFixed(1)}%"></em></i><b>${n0(n)}</b></button>`).join('')
+    : '<div class="cargando">Nada en este periodo.</div>';
+}
+
+function pintarElim() {
+  document.querySelectorAll('[data-gr]').forEach(b => b.classList.toggle('on', b.dataset.gr === el.grupo));
+  $('.quitar-u').hidden = !el.usuario; $('.quitar-t').hidden = !el.tipo;
+  const acc = EL_ACCIONES[el.accion], r = el.resumen.filter(x => acc.includes(x.accion));
+  const tot = { eliminar: 0, modificar: 0 };
+  el.resumen.filter(x => elPasa(x)).forEach(x => { if (x.accion in tot) tot[x.accion] += x.n; });
+  const porU = new Map(), porT = new Map();
+  r.filter(x => elPasa(x, false)).forEach(x => porU.set(x.usuario, (porU.get(x.usuario) || 0) + x.n));
+  r.filter(x => elPasa(x, true, false)).forEach(x => porT.set(elClave(x), (porT.get(elClave(x)) || 0) + x.n));
+  const us = [...porU.entries()].sort((a, b) => b[1] - a[1]), ts = [...porT.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => [k, n, elNomClave(k)]);
+  $('.k-eli').textContent = n0(tot.eliminar); $('.k-mod').textContent = n0(tot.modificar); $('.k-usr').textContent = n0(us.length);
+  $('.b-usr').innerHTML = barras(us, el.usuario, 'data-u');
+  $('.b-tip').innerHTML = barras(ts, el.tipo, 'data-t');
+  document.querySelectorAll('[data-u]').forEach(b => b.onclick = () => { el.usuario = el.usuario === b.dataset.u ? '' : b.dataset.u; pintarElim(); });
+  document.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { el.tipo = el.tipo === b.dataset.t ? '' : b.dataset.t; pintarElim(); });
+  $('.q-ve').textContent = [elNomEmp(el.emp), EL_GRUPOS.find(g => g[0] === el.grupo)[1], el.tipo && elNomClave(el.tipo), el.usuario].filter(Boolean).join(' · ');
+  cargarListaElim();
+}
+
+async function cargarListaElim() {
+  const yo = ++el.pedido, caja = $('.lista-el'), [desde, hasta] = rango();
+  caja.innerHTML = '<div class="cargando">Consultando…</div>';
+  // filtro de tipo: códigos de inventario del grupo elegido, o un documento (módulo) puntual
+  const tipos = el.tipo.startsWith('inv:') ? [el.tipo.slice(4)]
+    : !el.tipo && !['todos', 'doc'].includes(el.grupo) ? [...new Set(el.resumen.filter(x => x.tipo && elGrupo(x.tipo) === el.grupo).map(x => x.tipo))] : null;
+  if (tipos && !tipos.length) { caja.innerHTML = '<div class="cargando">Nada en este periodo.</div>'; $('.cuenta').textContent = ''; return; }
+  const modulo = el.tipo.startsWith('mod:') ? el.tipo.slice(4) : null, soloDoc = el.grupo === 'doc' && !modulo;
+  const lim = soloDoc ? 5000 : el.limite;
+  let total = 0, filas;
+  try {
+    const partes = await Promise.all(elEmps().map(async e => {
+      const r = await nube('rpc/el_lista', { p_emp: e, p_desde: desde, p_hasta: hasta, p_acciones: EL_ACCIONES[el.accion], p_usuario: el.usuario || null,
+        p_buscar: el.buscar || null, p_limite: lim, p_tipos: tipos, p_modulo: modulo }, 'POST', `0-${lim - 1}`);
+      total += +(r[0]?.total || 0);
+      return r.map(x => ({ ...x, emp: e }));
+    }));
+    if (yo !== el.pedido) return;
+    filas = partes.flat();
+  } catch (e) { if (yo === el.pedido) caja.innerHTML = `<div class="cargando error">${esc(e.message)}</div>`; return; }
+  if (soloDoc) { filas = filas.filter(x => !['Movimiento de inventario', 'Egreso de bodega', 'Toma física'].includes(x.modulo)); total = filas.length; }
+  el.eventos = filas.sort((a, b) => b.cuando.localeCompare(a.cuando)).slice(0, soloDoc ? 300 : el.limite);
+  $('.cuenta').textContent = `${n0(el.eventos.length)} de ${n0(total)}`;
+  if (!el.eventos.length) { caja.innerHTML = '<div class="cargando">Nada en este periodo.</div>'; return; }
+  caja.innerHTML = el.eventos.map((x, i) => elTarjeta(x, i)).join('') +
+    (total > el.eventos.length && el.limite < 5000 && !soloDoc ? `<div class="mas">Se muestran los ${n0(el.eventos.length)} más recientes de ${n0(total)}. <button class="cargar-mas">Ver hasta 5,000</button></div>` : '');
+  caja.querySelector('.cargar-mas')?.addEventListener('click', () => { el.limite = 5000; cargarListaElim(); });
+  caja.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => {
+    const d = b.closest('.ev').querySelector('.det');
+    if (d) { d.remove(); b.textContent = 'Ver detalle'; return; }
+    b.closest('.ev').insertAdjacentHTML('beforeend', elDetalle(el.eventos[+b.dataset.ver])); b.textContent = 'Ocultar detalle';
+  });
+}
+
+function elTarjeta(x, i) {
+  const [ic, verbo] = EL_ACC[x.accion] || ['•', x.accion], d = x.detalle || {};
+  const quien = x.usuario ? `<b>${esc(x.usuario)}</b>` : d.creado_por ? `<span class="tenue">Fenix no anotó quién · lo había registrado</span> <b>${esc(d.creado_por)}</b>` : '<span class="tenue">Fenix no anotó el usuario</span>';
+  const tipo = d.tipo && ['Movimiento de inventario', 'Egreso de bodega', 'Toma física'].includes(x.modulo) ? elNomClave('inv:' + d.tipo) : '';
+  const extra = [tipo, d.concepto, d.tercero && 'Prov./cliente ' + d.tercero, d.bodega && nombreBod(d.bodega), d.valor != null && d.valor !== '' && '$' + n2(d.valor), d.fecha_doc && 'del ' + fch(d.fecha_doc)].filter(Boolean).join(' · ');
+  return `<article class="ev"><div class="l1"><div class="ic ${esc(x.accion)}">${ic}</div><div class="tx">
+      <div class="t1"><b>${esc(x.modulo || '')} ${esc(x.documento || '')}</b><time>${elCuando(x.cuando)}</time></div>
+      <div class="quien">${verbo}: ${quien}</div>
+      ${extra ? `<div class="t3">${esc(extra)}</div>` : ''}
+      <div class="t3">${el.emp === 'AMBAS' ? `<span class="tag">${esc(elNomEmp(x.emp))}</span> ` : ''}${esc(EL_FUENTE[x.fuente] || x.fuente)}${x.equipo ? ' · equipo ' + esc(x.equipo) : ''}</div>
+      ${x.fuente !== 'bit' || Object.keys(d).length ? `<div class="mas"><button data-ver="${i}">Ver detalle</button></div>` : ''}</div></div></article>`;
+}
+const nombreBod = c => el.bod[c] || res?.nombres?.[c] || 'Bodega ' + c;
+const elValor = v => v == null || v === '' ? '—' : typeof v === 'number' ? n2(v) : /^\d{4}-\d\d-\d\d/.test(String(v)) ? fch(v) + String(v).slice(10, 16).replace('T', ' ') : String(v);
+const elCampo = k => EL_CAMPO[k] || k;
+function elDetalle(x) {
+  const d = x.detalle || {}, fila = (k, v) => v == null || v === '' ? '' : `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`;
+  let h = '<div class="det"><table>' + fila('Empresa', elNomEmp(x.emp)) + fila('Documento', x.documento) + fila('Módulo', x.modulo)
+    + fila('Fecha del documento', d.fecha_doc && fch(d.fecha_doc)) + fila('Lo registró', d.creado_por) + fila('Usuario en el documento', d.usuario_doc)
+    + fila('Tipo de movimiento', d.tipo && elNomClave('inv:' + d.tipo)) + fila('Concepto', d.concepto) + fila('Proveedor / cliente', d.tercero)
+    + fila('Bodega', d.bodega && nombreBod(d.bodega)) + fila('Valor', d.valor != null && d.valor !== '' ? '$' + n2(d.valor) : '')
+    + fila('Serie', d.serie) + fila('Secuencia', d.secuencia) + fila('Observación', d.audobs) + '</table>';
+  if (d.cambios?.length) {
+    h += '<div class="dtit">Qué cambió</div><table>';
+    d.cambios.forEach(l => l.cambios.forEach(c => { h += `<tr><td>${l.codart ? esc(l.codart) + ' · ' : ''}${esc(elCampo(c.campo))}</td><td><span class="antes">${esc(elValor(c.antes))}</span> → <span class="despues">${esc(elValor(c.despues))}</span></td></tr>`; }));
+    h += '</table>';
+  }
+  if (d.lineas?.length) {
+    h += `<div class="dtit">Líneas que tenía (${n0(d.n_lineas || d.lineas.length)})</div><table>`;
+    d.lineas.forEach(l => { h += `<tr><td>${esc(l.codart)}</td><td>${n2(l.cantidad)} × $${Number(l.costo_u || 0).toLocaleString('en-US', { maximumFractionDigits: 4 })} · ${esc(nombreBod(l.bodega || ''))}</td></tr>`; });
+    h += '</table>';
+  }
+  if (d.datos) h += `<details style="margin-top:8px"><summary>Todos los datos que tenía</summary><table>${Object.entries(d.datos).map(([k, v]) => fila(elCampo(k), elValor(v))).join('')}</table></details>`;
+  return h + '</div>';
 }
 
 // ---------- arranque ----------
