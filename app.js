@@ -677,7 +677,11 @@ async function cargarListaElim() {
 
 function elTarjeta(x, i) {
   const [ic, verbo] = EL_ACC[x.accion] || ['•', x.accion], d = x.detalle || {};
-  const quien = x.usuario ? `<b>${esc(x.usuario)}</b>` : d.creado_por ? `<span class="tenue">Fenix no anotó quién · lo había registrado</span> <b>${esc(d.creado_por)}</b>` : '<span class="tenue">Fenix no anotó el usuario</span>';
+  const otros = (d.activos || []).filter(u => u !== d.probable);
+  const quien = x.usuario ? `<b>${esc(x.usuario)}</b>`
+    : d.probable ? `probablemente <b>${esc(d.probable)}</b> <span class="tenue">(era quien grababa en Fenix en ese momento${otros.length ? '; también ' + esc(otros.join(', ')) : ''}; Fenix no anota quién borra este documento)</span>`
+    : x.fuente === 'his' ? `<span class="tenue">no se sabe: se borró antes de que empezara el control (17/12/2026) y Fenix no anota quién borra este documento · lo había registrado</span> <b>${esc(d.creado_por || '—')}</b>`
+    : d.creado_por ? `<span class="tenue">Fenix no anota quién borra este documento · lo había registrado</span> <b>${esc(d.creado_por)}</b>` : '<span class="tenue">Fenix no anotó el usuario</span>';
   const tipo = d.tipo && ['Movimiento de inventario', 'Egreso de bodega', 'Toma física'].includes(x.modulo) ? elNomClave('inv:' + d.tipo) : '';
   const extra = [tipo, d.concepto, d.tercero && 'Prov./cliente ' + d.tercero, d.bodega && nombreBod(d.bodega), d.valor != null && d.valor !== '' && '$' + n2(d.valor), d.fecha_doc && 'del ' + fch(d.fecha_doc)].filter(Boolean).join(' · ');
   return `<article class="ev"><div class="l1"><div class="ic ${esc(x.accion)}">${ic}</div><div class="tx">
@@ -693,7 +697,8 @@ const elCampo = k => EL_CAMPO[k] || k;
 function elDetalle(x) {
   const d = x.detalle || {}, fila = (k, v) => v == null || v === '' ? '' : `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`;
   let h = '<div class="det"><table>' + fila('Empresa', elNomEmp(x.emp)) + fila('Documento', x.documento) + fila('Módulo', x.modulo)
-    + fila('Fecha del documento', d.fecha_doc && fch(d.fecha_doc)) + fila('Lo registró', d.creado_por) + fila('Usuario en el documento', d.usuario_doc)
+    + fila('Fecha del documento', d.fecha_doc && fch(d.fecha_doc)) + fila('Lo registró', d.creado_por)
+    + fila('Grababan en Fenix en ese momento', (d.activos || []).join(', ')) + fila('Usuario en el documento', d.usuario_doc)
     + fila('Tipo de movimiento', d.tipo && elNomClave('inv:' + d.tipo)) + fila('Concepto', d.concepto) + fila('Proveedor / cliente', d.tercero)
     + fila('Bodega', d.bodega && nombreBod(d.bodega)) + fila('Valor', d.valor != null && d.valor !== '' ? '$' + n2(d.valor) : '')
     + fila('Serie', d.serie) + fila('Secuencia', d.secuencia) + fila('Observación', d.audobs) + '</table>';
